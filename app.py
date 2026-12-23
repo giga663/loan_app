@@ -5,7 +5,9 @@ Chay: python -m streamlit run app.py
 """
 import csv
 import io
+import json
 from datetime import date
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -44,6 +46,7 @@ _MAU = [
     ("KV008", "vay_ngan_hang", 0, 9.5, "%/nam", "2026-11-15", "da_tat_toan", 0, "Vay tin chap da xong", "Ngan hang mo phong B"),
 ]
 DU_LIEU_MAU = [dict(zip(_COT, row)) for row in _MAU]
+FILE_LUU = Path(__file__).resolve().parent / "data" / "loans.json"  # du lieu tu luu, giu qua cac lan tai lai trang
 _LOAI_TIENG_ANH = {"CREDIT_CARD": "the_tin_dung", "PERSONAL_LOAN": "vay_tieu_dung",
                    "CONSUMER_INSTALLMENT": "vay_tieu_dung"}
 
@@ -95,9 +98,41 @@ def _doc_tep(tep, ngay_ref, nguong):
     return [_tieng_viet_hoa(r, ngay_ref, nguong) for r in bang]
 
 
+def _ban_ghi_chuan():
+    """Danh sach hien tai o dang cot chuan, ngay doi ra chuoi ISO (dung de luu file va xuat CSV)."""
+    return [{c: (kv.get(c).isoformat() if isinstance(kv.get(c), date) else kv.get(c)) for c in lc.COT_CHUAN}
+            for kv in st.session_state.ds]
+
+
+def luu_du_lieu():
+    """Ghi danh sach hien tai ra data/loans.json de khong mat khi tai lai trang."""
+    try:
+        FILE_LUU.parent.mkdir(parents=True, exist_ok=True)
+        tam = FILE_LUU.with_suffix(".tmp")
+        tam.write_text(json.dumps(_ban_ghi_chuan(), ensure_ascii=False, indent=2), encoding="utf-8")
+        tam.replace(FILE_LUU)
+        st.session_state.luu_loi = None
+    except OSError as e:
+        st.session_state.luu_loi = str(e)
+
+
+def doc_du_lieu_da_luu():
+    """Tra ve danh sach ban ghi da luu, hoac None neu chua co file / file hong."""
+    try:
+        du_lieu = json.loads(FILE_LUU.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return du_lieu if isinstance(du_lieu, list) else None
+
+
+def xuat_csv():
+    return pd.DataFrame(_ban_ghi_chuan(), columns=list(lc.COT_CHUAN)).to_csv(index=False).encode("utf-8-sig")
+
+
 def nap(du_lieu_tho, nhan, ngay_ref, nguong):
     ds, idx, loi, canh_bao = lc.tien_xu_ly_va_nap_du_lieu(du_lieu_tho, ngay_ref, nguong)
     st.session_state.update(ds=ds, idx=idx, loi=loi, canh_bao=canh_bao, nhan=nhan)
+    luu_du_lieu()
 
 
 def tinh_lai_trang_thai(ngay_ref, nguong):
@@ -150,7 +185,11 @@ def bang_so_sanh(ket_qua, dai_dien):
 
 # ----------------------------------------------------------------- thanh ben
 if "ds" not in st.session_state:
-    nap(DU_LIEU_MAU, "Bộ mẫu", date.today(), lc.NGUONG_SAP_DEN_HAN)
+    da_luu = doc_du_lieu_da_luu()
+    if da_luu is None:
+        nap(DU_LIEU_MAU, "Bộ mẫu", date.today(), lc.NGUONG_SAP_DEN_HAN)
+    else:
+        nap(da_luu, "Dữ liệu đã lưu (data/loans.json)", date.today(), lc.NGUONG_SAP_DEN_HAN)
 
 with st.sidebar:
     st.header("Thiết lập")
@@ -188,6 +227,8 @@ with st.sidebar:
                 ok, thong_bao, canh_bao_them = lc.them_khoan_vay(
                     st.session_state.ds, st.session_state.idx, moi, ngay_ref, int(nguong))
                 (st.success if ok else st.error)(thong_bao)
+                if ok:
+                    luu_du_lieu()
                 for c in canh_bao_them:
                     st.warning(c)
 
@@ -195,13 +236,20 @@ with st.sidebar:
         ma_xoa = st.selectbox("Chọn mã vay", [kv["ma_vay"] for kv in st.session_state.ds], index=None)
         if st.button("Xóa", disabled=ma_xoa is None):
             ok, thong_bao = lc.xoa_khoan_vay(st.session_state.ds, st.session_state.idx, ma_xoa)
+            if ok:
+                luu_du_lieu()
             (st.success if ok else st.error)(thong_bao)
             st.rerun()
+
+    st.download_button("Tải dữ liệu hiện tại (CSV)", data=xuat_csv(), file_name="khoan_vay.csv",
+                       mime="text/csv", disabled=not st.session_state.ds)
 
 ds, idx = st.session_state.ds, st.session_state.idx
 
 st.title("💳 Quản lý khoản vay cá nhân")
-st.caption(f'Nguồn dữ liệu: {st.session_state.get("nhan", "")}. Mọi phép tính do loan_core thực hiện.')
+st.caption(f'Nguồn dữ liệu: {st.session_state.get("nhan", "")}. Dữ liệu tự lưu vào data/loans.json.')
+if st.session_state.get("luu_loi"):
+    st.warning(f'Không ghi được data/loans.json ({st.session_state.luu_loi}); dữ liệu chỉ giữ trong phiên này.')
 if st.session_state.loi:
     with st.expander(f"{len(st.session_state.loi)} dòng bị từ chối khi nạp", expanded=True):
         for dong in st.session_state.loi:
