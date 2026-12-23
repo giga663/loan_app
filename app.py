@@ -6,15 +6,19 @@ Chay: python -m streamlit run app.py
 import csv
 import io
 import json
+import re
 from datetime import date
 from pathlib import Path
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
 import loan_core as lc
 
 st.set_page_config(page_title="Quản lý khoản vay cá nhân", page_icon="💳", layout="wide")
+st.markdown("<style>.block-container {padding-top: 2.5rem; padding-bottom: 1rem;}</style>",
+            unsafe_allow_html=True)
 
 NHAN_CL = {
     "snowball": "Snowball (dư nợ nhỏ trước)",
@@ -143,7 +147,63 @@ def tinh_lai_trang_thai(ngay_ref, nguong):
 
 # ----------------------------------------------------------------- hien thi
 def vnd(x):
-    return "N/A" if x is None else lc.dinh_dang_vnd(x)
+    return "N/A" if x is None else f"{x:,.0f} VNĐ"
+
+
+def doc_so_tien(chuoi):
+    """Doi "12,000,000", "12.000.000" hoac "12000000" thanh so; tra ve None neu sai dinh dang."""
+    chuoi = str(chuoi).replace(" ", "")
+    if not re.fullmatch(r"\d{1,3}([.,]\d{3})+|\d+", chuoi):
+        return None
+    return float(re.sub(r"[.,]", "", chuoi))
+
+
+def _them_dau_phay(key):
+    so = doc_so_tien(st.session_state[key])
+    if so is not None:
+        st.session_state[key] = f"{so:,.0f}"
+
+
+def o_tien(nhan, key, mac_dinh=0, trong_form=False, noi=st):
+    """O nhap so tien co dau phay hang nghin. Trong form, so duoc doc khi bam nut gui."""
+    if key not in st.session_state:
+        st.session_state[key] = f"{mac_dinh:,.0f}"
+    tuy_chon = {} if trong_form else {"on_change": _them_dau_phay, "args": (key,)}
+    so = doc_so_tien(noi.text_input(nhan, key=key, **tuy_chon))
+    if so is None:
+        noi.error("Số tiền không hợp lệ. Ví dụ đúng: 12,000,000")
+    return so
+
+
+def dinh_dang_bang(df):
+    """Them dau phay hang nghin cho cac cot tien; du lieu goc van la so nen sap xep dung."""
+    cot = [c for c in df.columns if "(VNĐ)" in c]
+    return df.style.format("{:,.0f}", subset=cot, na_rep="N/A")
+
+
+CAO_BIEU_DO = 230  # px; giam neu man hinh thap
+
+
+def bieu_do_cot(df, cot_ten, cot_gia_tri, dinh_dang=",.0f"):
+    """Bieu do cot tinh (khong zoom/keo), moi muc mot mau va co chu thich."""
+    thu_tu = df[cot_ten].tolist()
+    return alt.Chart(df).mark_bar().encode(
+        x=alt.X(f"{cot_ten}:N", sort=thu_tu, axis=None),
+        y=alt.Y(f"{cot_gia_tri}:Q", title=None, axis=alt.Axis(format=dinh_dang)),
+        color=alt.Color(f"{cot_ten}:N", sort=thu_tu, scale=alt.Scale(domain=thu_tu, scheme="tableau20"),
+                        legend=alt.Legend(title=None, orient="right", labelLimit=220, symbolLimit=0)),
+        tooltip=[alt.Tooltip(f"{cot_ten}:N"), alt.Tooltip(f"{cot_gia_tri}:Q", format=dinh_dang)],
+    ).properties(height=CAO_BIEU_DO)
+
+
+def bieu_do_duong(df):
+    """df co cot Thang, Phuong an, Du no."""
+    return alt.Chart(df).mark_line().encode(
+        x=alt.X("Tháng:Q"),
+        y=alt.Y("Dư nợ:Q", title=None, axis=alt.Axis(format=",.0f")),
+        color=alt.Color("Phương án:N", legend=alt.Legend(title=None, orient="bottom")),
+        tooltip=["Phương án:N", "Tháng:Q", alt.Tooltip("Dư nợ:Q", format=",.0f")],
+    ).properties(height=CAO_BIEU_DO)
 
 
 def bang_khoan_vay(ds):
@@ -154,10 +214,6 @@ def bang_khoan_vay(ds):
         "Đến hạn": kv["ngay_den_han"], "Trạng thái": NHAN_CANH_BAO.get(kv["trang_thai"], kv["trang_thai"]),
         "Trả tối thiểu (VNĐ)": kv["khoan_tra_toi_thieu"], "Tổ chức": kv.get("to_chuc_cho_vay") or "",
     } for kv in ds])
-
-
-CFG_TIEN = {"Dư nợ (VNĐ)": st.column_config.NumberColumn(format="%,.0f"),
-            "Trả tối thiểu (VNĐ)": st.column_config.NumberColumn(format="%,.0f")}
 
 
 def bang_lich_su(kq):
@@ -212,15 +268,15 @@ with st.sidebar:
         with st.form("form_them", clear_on_submit=False):
             f_ma = st.text_input("Mã vay")
             f_loai = st.selectbox("Loại vay", lc.LOAI_VAY_HOP_LE)
-            f_no = st.number_input("Dư nợ hiện tại (VNĐ)", min_value=0.0, step=100_000.0, format="%.0f")
+            f_no = o_tien("Dư nợ hiện tại (VNĐ)", "f_no", trong_form=True)
             f_ls = st.number_input("Lãi suất", min_value=0.0, step=0.1)
             f_dv = st.selectbox("Đơn vị lãi suất", lc.DON_VI_LS_HOP_LE)
             f_han = st.date_input("Ngày đến hạn", value=date.today())
             f_tt = st.selectbox("Trạng thái", lc.TRANG_THAI_HOP_LE)
-            f_p = st.number_input("Khoản trả tối thiểu (VNĐ)", min_value=0.0, step=100_000.0, format="%.0f")
+            f_p = o_tien("Khoản trả tối thiểu (VNĐ)", "f_p", trong_form=True)
             f_ten = st.text_input("Tên khoản vay")
             f_tc = st.text_input("Tổ chức cho vay")
-            if st.form_submit_button("Thêm"):
+            if st.form_submit_button("Thêm") and f_no is not None and f_p is not None:
                 moi = {"ma_vay": f_ma, "loai_vay": f_loai, "du_no_hien_tai": f_no, "lai_suat": f_ls,
                        "don_vi_lai_suat": f_dv, "ngay_den_han": f_han.isoformat(), "trang_thai": f_tt,
                        "khoan_tra_toi_thieu": f_p, "ten_khoan_vay": f_ten, "to_chuc_cho_vay": f_tc}
@@ -285,7 +341,7 @@ with tab_ds:
             sorted(ds, key=lambda k: k["thu_tu_nhap"], reverse=True) if tieu_chi == "thu_tu_nhap"
             else lc.sap_xep_khoan_vay(ds, tieu_chi, giam_dan))
         st.metric("Tổng dư nợ", vnd(sum(k["du_no_hien_tai"] for k in ds)), f"{len(ds)} khoản vay", delta_color="off")
-        st.dataframe(bang_khoan_vay(ds_hien), hide_index=True, column_config=CFG_TIEN)
+        st.dataframe(dinh_dang_bang(bang_khoan_vay(ds_hien)), hide_index=True)
 
 # ----------------------------------------------------------------- tab 2
 with tab_nl:
@@ -296,20 +352,20 @@ with tab_nl:
         st.error(str(e))
         hang_doi = []
     if hang_doi:
-        st.dataframe(pd.DataFrame([{
+        st.dataframe(dinh_dang_bang(pd.DataFrame([{
             "Mã": x["ma_vay"], "Tên": x.get("ten_khoan_vay") or "", "Đến hạn": x["ngay_den_han"],
             "Số ngày còn lại": x["so_ngay_con_lai"], "Cảnh báo": NHAN_CANH_BAO[x["nhan_canh_bao"]],
             "Dư nợ (VNĐ)": x["du_no_hien_tai"], "Trả tối thiểu (VNĐ)": x["khoan_tra_toi_thieu"],
-        } for x in hang_doi]), hide_index=True, column_config=CFG_TIEN)
+        } for x in hang_doi])), hide_index=True)
     else:
         st.info("Không có khoản vay nào còn nợ.")
 
 # ----------------------------------------------------------------- tab 3
 with tab_mp:
-    M = st.number_input("Ngân sách trả nợ mỗi tháng M (VNĐ)", min_value=0.0, value=12_000_000.0,
-                        step=100_000.0, format="%.0f", key="M")
+    M = o_tien("Ngân sách trả nợ mỗi tháng M (VNĐ)", "M_text", 12_000_000)
+    st.session_state.M = M
     try:
-        ket_qua, toi_uu, dai_dien, ghi_chu = lc.so_sanh_phuong_an(ds, M)
+        ket_qua, toi_uu, dai_dien, ghi_chu = lc.so_sanh_phuong_an(ds, M) if M is not None else ([], None, None, "")
     except ValueError as e:
         st.error(str(e))
         ket_qua, dai_dien = [], None
@@ -323,16 +379,17 @@ with tab_mp:
         kq_chon = next(kq for kq in ket_qua if kq["chien_luoc"] == chon)
         if kq_chon["lich_su"]:
             lich = bang_lich_su(kq_chon)
-            st.line_chart(lich.set_index("Tháng")["Dư nợ còn lại (VNĐ)"])
-            st.dataframe(lich, hide_index=True)
+            duong_chon = lich.rename(columns={"Dư nợ còn lại (VNĐ)": "Dư nợ"}).assign(**{"Phương án": NHAN_CL[chon]})
+            st.altair_chart(bieu_do_duong(duong_chon), width="stretch")
+            st.dataframe(dinh_dang_bang(lich), hide_index=True)
 
 # ----------------------------------------------------------------- tab 4
 with tab_ns:
     c1, c2, c3 = st.columns(3)
     cl = c1.selectbox("Chiến lược", ["avalanche", "snowball", "thu_tu_nhap"], format_func=NHAN_CL.get)
     so_thang = c2.number_input("Tất toán trong K tháng", min_value=1, max_value=lc.MAX_THANG, value=24, step=1)
-    sai_so = c3.number_input("Sai số (VNĐ)", min_value=1.0, value=1000.0, step=100.0)
-    if st.button("Tìm M*", type="primary"):
+    sai_so = o_tien("Sai số (VNĐ)", "sai_so", 1000, noi=c3)
+    if st.button("Tìm M*", type="primary", disabled=not sai_so):
         try:
             st.session_state.ket_qua_ns = lc.tim_ngan_sach_toi_thieu(ds, cl, int(so_thang), float(sai_so))
         except ValueError as e:
@@ -347,7 +404,7 @@ with tab_ns:
         mp = kq_ns.get("ket_qua_mo_phong")
         if mp and mp["lich_su"]:
             st.caption(f'Thực tế {mp["so_thang"]} tháng, tổng lãi {vnd(mp["tong_tien_lai"])}.')
-            st.dataframe(bang_lich_su(mp), hide_index=True)
+            st.dataframe(dinh_dang_bang(bang_lich_su(mp)), hide_index=True)
 
 # ----------------------------------------------------------------- tab 5
 with tab_db:
@@ -365,32 +422,39 @@ with tab_db:
         m[3].metric("Quá hạn / sắp đến hạn", f'{dem("qua_han")} / {dem("sap_den_han")}')
         m[4].metric("Lãi suất bình quân", f"{lai_bq:.2f} %/năm")
 
-        nhan = lambda kv: f'{kv["ma_vay"]} {kv.get("ten_khoan_vay") or ""}'.strip()[:26]  # noqa: E731
+        nhan = lambda kv: f'{kv["ma_vay"]} {kv.get("ten_khoan_vay") or ""}'.strip()  # noqa: E731
+        theo_no = sorted(con_no, key=lambda kv: kv["du_no_hien_tai"], reverse=True)
+        # hai bieu do dung chung thu tu nen moi khoan vay giu cung mot mau
+        khoan = pd.DataFrame({"Khoản vay": [nhan(kv) for kv in theo_no],
+                              "Dư nợ": [kv["du_no_hien_tai"] for kv in theo_no],
+                              "Lãi suất": [kv["lai_suat_thang_chuan"] * 1200 for kv in theo_no]})
         g1, g2 = st.columns(2)
-        g1.subheader("Dư nợ từng khoản (VNĐ)")
-        g1.bar_chart(pd.Series({nhan(kv): kv["du_no_hien_tai"] for kv in con_no}).sort_values(ascending=False))
-        g2.subheader("Lãi suất quy theo năm (%/năm)")
-        g2.bar_chart(pd.Series({nhan(kv): kv["lai_suat_thang_chuan"] * 1200 for kv in con_no}).sort_values(ascending=False))
+        g1.markdown("**Dư nợ từng khoản (VNĐ)**")
+        g1.altair_chart(bieu_do_cot(khoan, "Khoản vay", "Dư nợ"), width="stretch")
+        g2.markdown("**Lãi suất quy theo năm (%/năm)**")
+        g2.altair_chart(bieu_do_cot(khoan, "Khoản vay", "Lãi suất", ",.2f"), width="stretch")
 
-        M_db = st.session_state.get("M", 12_000_000.0)
+        M_db = st.session_state.get("M")
+        M_db = 12_000_000.0 if M_db is None else M_db
         st.caption(f"Hai biểu đồ dưới dùng ngân sách M = {vnd(M_db)} (đổi ở tab Mô phỏng trả nợ).")
         try:
             kq_db, _, dd_db, _ = lc.so_sanh_phuong_an(ds, M_db)
         except ValueError:
             kq_db, dd_db = [], None
         g3, g4 = st.columns(2)
-        g3.subheader("Tổng tiền lãi theo phương án (VNĐ)")
-        xong = {NHAN_CL[k_["chien_luoc"]].split(" (")[0]: k_["tong_tien_lai"]
-                for k_ in kq_db if k_["trang_thai"] == "hoan_tat"}
+        g3.markdown("**Tổng tiền lãi theo phương án (VNĐ)**")
+        xong = [(NHAN_CL[k_["chien_luoc"]].split(" (")[0], k_["tong_tien_lai"])
+                for k_ in kq_db if k_["trang_thai"] == "hoan_tat"]
         if xong:
-            g3.bar_chart(pd.Series(xong))
+            g3.altair_chart(bieu_do_cot(pd.DataFrame(xong, columns=["Phương án", "Tổng lãi"]),
+                                        "Phương án", "Tổng lãi"), width="stretch")
         else:
             g3.info("Không phương án nào tất toán được với M này.")
-        g4.subheader("Dư nợ còn lại theo tháng (VNĐ)")
-        duong = {NHAN_CL[k_["chien_luoc"]].split(" (")[0]:
-                 pd.Series([tong] + [r["tong_du_no_con_lai"] for r in k_["lich_su"]])
-                 for k_ in kq_db[:3] if k_["lich_su"]}
+        g4.markdown("**Dư nợ còn lại theo tháng (VNĐ)**")
+        duong = [{"Tháng": thang, "Phương án": NHAN_CL[k_["chien_luoc"]].split(" (")[0], "Dư nợ": no}
+                 for k_ in kq_db[:3] if k_["lich_su"]
+                 for thang, no in enumerate([tong] + [r["tong_du_no_con_lai"] for r in k_["lich_su"]])]
         if duong:
-            g4.line_chart(pd.DataFrame(duong))
+            g4.altair_chart(bieu_do_duong(pd.DataFrame(duong)), width="stretch")
         else:
             g4.info("Ngân sách M chưa đủ để mô phỏng theo tháng.")
