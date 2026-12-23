@@ -181,19 +181,21 @@ def dinh_dang_bang(df):
     return df.style.format("{:,.0f}", subset=cot, na_rep="N/A")
 
 
-CAO_BIEU_DO = 230  # px; giam neu man hinh thap
+CAO_BIEU_DO = 300  # px, chieu cao toi thieu cua moi bieu do
 
 
-def bieu_do_cot(df, cot_ten, cot_gia_tri, dinh_dang=",.0f"):
+def bieu_do_cot(df, cot_ten, cot_gia_tri, dinh_dang=",.0f", cot_ghi_chu=None):
     """Bieu do cot tinh (khong zoom/keo), moi muc mot mau va co chu thich."""
     thu_tu = df[cot_ten].tolist()
+    cao = max(CAO_BIEU_DO, 22 * len(thu_tu) + 20)  # du cho moi dong chu thich
+    ghi_chu = [alt.Tooltip(f"{cot_ghi_chu}:N")] if cot_ghi_chu else []
     return alt.Chart(df).mark_bar().encode(
         x=alt.X(f"{cot_ten}:N", sort=thu_tu, axis=None),
         y=alt.Y(f"{cot_gia_tri}:Q", title=None, axis=alt.Axis(format=dinh_dang)),
         color=alt.Color(f"{cot_ten}:N", sort=thu_tu, scale=alt.Scale(domain=thu_tu, scheme="tableau20"),
                         legend=alt.Legend(title=None, orient="right", labelLimit=220, symbolLimit=0)),
-        tooltip=[alt.Tooltip(f"{cot_ten}:N"), alt.Tooltip(f"{cot_gia_tri}:Q", format=dinh_dang)],
-    ).properties(height=CAO_BIEU_DO)
+        tooltip=[alt.Tooltip(f"{cot_ten}:N"), *ghi_chu, alt.Tooltip(f"{cot_gia_tri}:Q", format=dinh_dang)],
+    ).properties(height=cao)
 
 
 def bieu_do_duong(df):
@@ -422,17 +424,16 @@ with tab_db:
         m[3].metric("Quá hạn / sắp đến hạn", f'{dem("qua_han")} / {dem("sap_den_han")}')
         m[4].metric("Lãi suất bình quân", f"{lai_bq:.2f} %/năm")
 
-        nhan = lambda kv: f'{kv["ma_vay"]} {kv.get("ten_khoan_vay") or ""}'.strip()  # noqa: E731
         theo_no = sorted(con_no, key=lambda kv: kv["du_no_hien_tai"], reverse=True)
         # hai bieu do dung chung thu tu nen moi khoan vay giu cung mot mau
-        khoan = pd.DataFrame({"Khoản vay": [nhan(kv) for kv in theo_no],
+        khoan = pd.DataFrame({"Mã vay": [kv["ma_vay"] for kv in theo_no],
+                              "Tên khoản vay": [kv.get("ten_khoan_vay") or "" for kv in theo_no],
                               "Dư nợ": [kv["du_no_hien_tai"] for kv in theo_no],
                               "Lãi suất": [kv["lai_suat_thang_chuan"] * 1200 for kv in theo_no]})
-        g1, g2 = st.columns(2)
-        g1.markdown("**Dư nợ từng khoản (VNĐ)**")
-        g1.altair_chart(bieu_do_cot(khoan, "Khoản vay", "Dư nợ"), width="stretch")
-        g2.markdown("**Lãi suất quy theo năm (%/năm)**")
-        g2.altair_chart(bieu_do_cot(khoan, "Khoản vay", "Lãi suất", ",.2f"), width="stretch")
+        st.markdown("**Dư nợ từng khoản (VNĐ)**")
+        st.altair_chart(bieu_do_cot(khoan, "Mã vay", "Dư nợ", cot_ghi_chu="Tên khoản vay"), width="stretch")
+        st.markdown("**Lãi suất quy theo năm (%/năm)**")
+        st.altair_chart(bieu_do_cot(khoan, "Mã vay", "Lãi suất", ",.2f", "Tên khoản vay"), width="stretch")
 
         M_db = st.session_state.get("M")
         M_db = 12_000_000.0 if M_db is None else M_db
@@ -441,20 +442,19 @@ with tab_db:
             kq_db, _, dd_db, _ = lc.so_sanh_phuong_an(ds, M_db)
         except ValueError:
             kq_db, dd_db = [], None
-        g3, g4 = st.columns(2)
-        g3.markdown("**Tổng tiền lãi theo phương án (VNĐ)**")
+        st.markdown("**Tổng tiền lãi theo phương án (VNĐ)**")
         xong = [(NHAN_CL[k_["chien_luoc"]].split(" (")[0], k_["tong_tien_lai"])
                 for k_ in kq_db if k_["trang_thai"] == "hoan_tat"]
         if xong:
-            g3.altair_chart(bieu_do_cot(pd.DataFrame(xong, columns=["Phương án", "Tổng lãi"]),
+            st.altair_chart(bieu_do_cot(pd.DataFrame(xong, columns=["Phương án", "Tổng lãi"]),
                                         "Phương án", "Tổng lãi"), width="stretch")
         else:
-            g3.info("Không phương án nào tất toán được với M này.")
-        g4.markdown("**Dư nợ còn lại theo tháng (VNĐ)**")
+            st.info("Không phương án nào tất toán được với M này.")
+        st.markdown("**Dư nợ còn lại theo tháng (VNĐ)**")
         duong = [{"Tháng": thang, "Phương án": NHAN_CL[k_["chien_luoc"]].split(" (")[0], "Dư nợ": no}
                  for k_ in kq_db[:3] if k_["lich_su"]
                  for thang, no in enumerate([tong] + [r["tong_du_no_con_lai"] for r in k_["lich_su"]])]
         if duong:
-            g4.altair_chart(bieu_do_duong(pd.DataFrame(duong)), width="stretch")
+            st.altair_chart(bieu_do_duong(pd.DataFrame(duong)), width="stretch")
         else:
-            g4.info("Ngân sách M chưa đủ để mô phỏng theo tháng.")
+            st.info("Ngân sách M chưa đủ để mô phỏng theo tháng.")
