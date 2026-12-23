@@ -1,6 +1,6 @@
 # Quản lý khoản vay cá nhân
 
-Hai lớp tách rời: `loan_core.py` chứa toàn bộ logic (không import streamlit), `app.py` chỉ nhập liệu và hiển thị.
+
 
 ## Cấu trúc
 ```
