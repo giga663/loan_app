@@ -17,8 +17,14 @@ import streamlit as st
 import loan_core as lc
 
 st.set_page_config(page_title="Quản lý khoản vay cá nhân", page_icon="💳", layout="wide")
-st.markdown("<style>.block-container {padding-top: 2.5rem; padding-bottom: 1rem;}</style>",
-            unsafe_allow_html=True)
+st.markdown("""<style>
+.block-container {padding-top: 2.5rem; padding-bottom: 1rem;}
+/* hang chi so o Dashboard: chu tu co theo be rong man hinh, khong bi cat "..." */
+.st-key-chi_so [data-testid="stMetricLabel"] p {font-size: 0.8rem;}
+.st-key-chi_so [data-testid="stMetricValue"] {font-size: clamp(1rem, 1.4vw, 1.5rem);}
+.st-key-chi_so [data-testid="stMetricValue"] *,
+.st-key-chi_so [data-testid="stMetricLabel"] * {white-space: normal; overflow: visible; text-overflow: clip;}
+</style>""", unsafe_allow_html=True)
 
 NHAN_CL = {
     "snowball": "Snowball (dư nợ nhỏ trước)",
@@ -417,7 +423,7 @@ with tab_db:
         tong = sum(kv["du_no_hien_tai"] for kv in con_no)
         lai_bq = sum(kv["du_no_hien_tai"] * kv["lai_suat_thang_chuan"] * 12 for kv in con_no) / tong * 100
         dem = lambda t: sum(kv["trang_thai"] == t for kv in con_no)  # noqa: E731
-        m = st.columns(5)
+        m = st.container(key="chi_so").columns([1, 1.5, 1.5, 1.2, 1.2])
         m[0].metric("Khoản còn nợ", len(con_no))
         m[1].metric("Tổng dư nợ", vnd(tong))
         m[2].metric("Trả tối thiểu / tháng", vnd(sum(kv["khoan_tra_toi_thieu"] for kv in con_no)))
